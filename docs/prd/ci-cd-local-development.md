@@ -292,7 +292,7 @@ npm test
 
 ```bash
 cd frontend
-npx playwright install --with-deps
+google-chrome --version   # e2e runs on the installed Google Chrome; see BROWSER-STANDARD.md
 ```
 
 ### Python import errors
