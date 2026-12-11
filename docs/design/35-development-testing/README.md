@@ -43,7 +43,7 @@ npm run build
 npm run e2e -- --project=chromium
 ```
 
-Playwright starts Vite on port 5173. Its local configuration defines Chromium, Firefox, WebKit, Mobile Chrome, and Mobile Safari; CI currently invokes Chromium only.
+Playwright starts Vite on port 5173. Its configuration defines two projects, chromium and Mobile Chrome, both on the installed Google Chrome (`channel: "chrome"`, see [BROWSER-STANDARD.md](../../BROWSER-STANDARD.md)); CI invokes chromium only.
 
 ## Main CI Workflow
 

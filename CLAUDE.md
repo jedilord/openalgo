@@ -710,7 +710,8 @@ the check compares the generator's exact output and a reformatted file fails it.
 A bump that changes what /trading loads also runs the browser harness that lives
 in the openalgo-charts repo: `node scripts/check-openalgo-compat.mjs --frontend
 <worktree>/frontend --browser <chromium|firefox|webkit> --navigation true` (14
-checks). It needs a linked `git worktree` of this repo with `node_modules`
+checks). Use `--browser chromium`: firefox and webkit need bundled Playwright builds,
+which `docs/BROWSER-STANDARD.md` does not keep on this host. It needs a linked `git worktree` of this repo with `node_modules`
 copied, not linked. On Windows copy it with `robocopy <src> <dst> /E /XJ`: without
 `/XJ` robocopy follows the junctions inside `node_modules` and copies the same
 trees over and over (9 GB instead of 730 MB), which once filled the system drive.

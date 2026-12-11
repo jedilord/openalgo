@@ -608,7 +608,7 @@ jobs:
           path: frontend/coverage/
           retention-days: 7
 
-  # Frontend E2E tests (Chromium only for speed)
+  # Frontend E2E tests (installed Google Chrome, chromium project only for speed)
   # Pinned to 24.04: ubuntu-latest became 26.04, which Playwright supports only
   # from 1.64.0, and installing its browser fails on the 1.58 this project locks.
   frontend-e2e:
