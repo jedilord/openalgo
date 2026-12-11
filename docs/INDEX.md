@@ -78,6 +78,7 @@ need → drill into the specific file. Don't load everything at once.
 | Migration plans | [migration/](migration/) |
 | Implementation plans | [plans/](plans/) |
 | Testing guides | [test/](test/) |
+| Browser standard: e2e runs on the installed Google Chrome, no browser downloads; agents use `playwright-cli` | [BROWSER-STANDARD.md](BROWSER-STANDARD.md) |
 | XTS API | [xtsapi.md](xtsapi.md) |
 
 ---

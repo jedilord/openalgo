@@ -20,34 +20,26 @@ export default defineConfig({
   use: {
     /* Base URL to use in actions like `await page.goto('/')` */
     baseURL: 'http://localhost:5173',
-    /* Collect trace when retrying the failed test */
-    trace: 'on-first-retry',
+    /* Installed Google Chrome, never a bundled Playwright browser (BROWSER-STANDARD.md) */
+    channel: 'chrome',
+    /* Trace is the failure evidence; video needs a bundled ffmpeg build, so it stays off */
+    trace: 'retain-on-failure',
+    video: 'off',
     /* Screenshot on failure */
     screenshot: 'only-on-failure',
   },
 
-  /* Configure projects for major browsers */
+  /* Installed Chrome only (BROWSER-STANDARD.md). channel is repeated in each project because a
+   * device descriptor spread could otherwise drop it. */
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], channel: 'chrome' },
     },
-    {
-      name: 'firefox',
-      use: { ...devices['Desktop Firefox'] },
-    },
-    {
-      name: 'webkit',
-      use: { ...devices['Desktop Safari'] },
-    },
-    /* Test against mobile viewports */
+    /* Test against a mobile viewport */
     {
       name: 'Mobile Chrome',
-      use: { ...devices['Pixel 5'] },
-    },
-    {
-      name: 'Mobile Safari',
-      use: { ...devices['iPhone 12'] },
+      use: { ...devices['Pixel 5'], channel: 'chrome' },
     },
   ],
 

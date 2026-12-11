@@ -1170,6 +1170,10 @@ an extracted function, one shared helper.
   network is skipped unless explicitly enabled.
 - A test's name states the behaviour it checks
   (`test_order_refused_when_market_closed`), not the function it calls.
+- Browser tests and agent browsing follow [`docs/BROWSER-STANDARD.md`](docs/BROWSER-STANDARD.md):
+  Playwright runs on the installed Google Chrome (`channel: "chrome"`), nothing downloads a browser
+  (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, never `playwright install`), and agents use `playwright-cli`,
+  not a browser MCP server.
 
 ### Dependencies
 

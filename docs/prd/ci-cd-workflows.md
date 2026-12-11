@@ -137,7 +137,7 @@ Runs Playwright browser automation tests.
 ```yaml
 steps:
   - npm ci
-  - npx playwright install --with-deps chromium
+  - google-chrome --version   # tests use the installed Chrome; no browser download
   - npm run e2e -- --project=chromium
 ```
 
