@@ -150,6 +150,15 @@ def broker_callback(broker, para=None):
     answer the trader can act on.
     """
     had_user = "user" in session
+    if broker == "zerodha":
+        # Adoption governs the Zerodha session on this fork: a mint from here
+        # would invalidate TradingEngine's login. Refuse before anything starts.
+        from services.session_adoption_service import mint_blocked_message
+
+        blocked = mint_blocked_message()
+        if blocked:
+            logger.info("Refused a Zerodha login: session adoption is enabled")
+            return _refuse_login("login_disabled", blocked, status=403)
     try:
         return _broker_callback(broker, para)
     except BrokerKeysRefused as exc:

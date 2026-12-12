@@ -914,6 +914,16 @@ def setup_environment(app):
             except Exception as e:
                 logger.error(f"Failed to initialize Flow scheduler: {e}")
 
+            # Session adoption (private branch): borrow TradingEngine's Zerodha
+            # login instead of minting a second session. Idle unless
+            # SESSION_ADOPT_MODE=adopt is configured.
+            try:
+                from services.session_adoption_service import init_session_adoption_service
+
+                init_session_adoption_service(app)
+            except Exception as e:
+                logger.error(f"Failed to initialize session adoption service: {e}")
+
             try:
                 from services.flow_order_update_monitor_service import (
                     restore_order_update_watches,
