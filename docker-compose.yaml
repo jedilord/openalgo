@@ -6,6 +6,12 @@ services:
       dockerfile: Dockerfile
 
     container_name: openalgo-web
+    # Session adoption reaches TradingEngine's Redis published on the HOST
+    # (port 6380): from inside the container 127.0.0.1 is the container
+    # itself, so the host gateway alias is what the SESSION_ADOPT_REDIS_URL
+    # host resolves through.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${FLASK_PORT:-5000}:5000"
       - "${WEBSOCKET_PORT:-8765}:8765"

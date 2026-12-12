@@ -324,6 +324,15 @@ def create_app():
     app.register_blueprint(search_bp)
     app.register_blueprint(api_key_bp)
     app.register_blueprint(log_bp)
+    # Session adoption status (private branch): read-only, inert unless
+    # SESSION_ADOPT_MODE is set. Registered here, at setup time — a blueprint
+    # cannot be added after the app has started serving.
+    try:
+        from blueprints.session_adoption import blueprint as adoption_bp
+
+        app.register_blueprint(adoption_bp)
+    except Exception as e:
+        logger.error(f"Failed to register session adoption status route: {e}")
     app.register_blueprint(tv_json_bp)
     app.register_blueprint(gc_json_bp)
     app.register_blueprint(platforms_bp)

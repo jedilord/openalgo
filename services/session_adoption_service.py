@@ -185,13 +185,6 @@ def init_session_adoption_service(app) -> None:
         int(reread),
     )
 
-    try:
-        from blueprints.session_adoption import blueprint as adoption_bp
-
-        app.register_blueprint(adoption_bp)
-    except Exception:  # noqa: BLE001 — the status surface is not load-bearing
-        logger.exception("Could not register the session adoption status route")
-
     # First adopt right away, then the refresh job. A failure here never
     # blocks startup: the login page and the status endpoint carry the reason.
     try:
