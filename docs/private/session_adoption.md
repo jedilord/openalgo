@@ -82,6 +82,23 @@ probe and refused with a clear message.
    with a trader-friendly message — an accidental mint must never kick
    TradingEngine offline.
 
+## Live configuration (2026-12-13, working)
+
+- TradingEngine's Redis publishes on host port **6380** (`trading-engine-redis-1`); the
+  OpenAlgo compose service adds `host.docker.internal:host-gateway` and the URL uses
+  that host — from inside the container `127.0.0.1` is the container itself.
+- The adopted account is the TradingEngine `ABHI_PERSONAL_KITE_*` Zerodha account
+  (client id `MI5379`); `BROKER_API_KEY` / `BROKER_API_SECRET` are that same Kite
+  Connect app's credentials, read from TradingEngine's `.env`.
+- `VALID_BROKERS=zerodha` was set alongside (OpenAlgo had no broker configured).
+- Verified working: startup log "Session adoption is on", the stored auth equals
+  TradingEngine's live token (`api_key:access_token`), and authenticated broker
+  calls through OpenAlgo return live account data. Refresh cycles take the silent
+  "unchanged" path — that is the multi-session resume invariant doing its job
+  ("preserving live WebSocket feed, skipping pool teardown").
+- Enabling after a change: `docker compose up -d --build` (the .env is bind-mounted
+  and read at process start; code changes need the rebuild).
+
 ## What it deliberately does not do
 
 - No TOTP, no browser automation, no credential capture in OpenAlgo.
