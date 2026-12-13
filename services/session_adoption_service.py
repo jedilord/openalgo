@@ -81,9 +81,11 @@ def mint_blocked_message() -> str | None:
     if not adoption_enabled_for("zerodha"):
         return None
     return (
-        "Zerodha is set to use TradingEngine's login. Open the TradingEngine app "
-        "and log in there; OpenAlgo picks the session up automatically within a "
-        "minute. To log in from OpenAlgo instead, set SESSION_ADOPT_MODE=mint."
+        "Zerodha is set to use TradingEngine's login, so OpenAlgo does not log in "
+        "to Zerodha by itself. Log in to Zerodha in TradingEngine; OpenAlgo picks "
+        "up that session within a minute. Then sign in to OpenAlgo again and it "
+        "opens on the dashboard. To log in from OpenAlgo instead, set "
+        "SESSION_ADOPT_MODE=mint."
     )
 
 
@@ -97,6 +99,15 @@ def adoption_status() -> dict:
     }
     if adopter is not None:
         status.update(adopter.describe())
+        # Whether OpenAlgo's own session logic counts this token as today's.
+        # "adopted" with dated_today false is the state that made a sign-in
+        # revoke a live token, so the two are reported side by side.
+        try:
+            from utils.broker_keys import token_issued_since_rollover
+
+            status["dated_today"] = token_issued_since_rollover(_state["username"] or "", "zerodha")
+        except Exception:  # noqa: BLE001 — the status surface must still answer
+            status["dated_today"] = None
         last = adopter._last
         if last is not None:
             expires, derivation = adopter.expiry_of(last)
@@ -310,21 +321,83 @@ def _verify_and_store(username, api_key, adopter: SessionAdopter, session) -> st
         return "rejected"
 
     auth_value = f"{api_key}:{session.token}"
-    from database.auth_db import get_auth_token, upsert_auth
+
+    # The broker has just accepted this token in this very cycle.
+    from database.auth_db import get_auth_token
+    from utils.broker_keys import token_issued_since_rollover
 
     current = get_auth_token(username)
-    if current == auth_value:
+    changed = current != auth_value
+    if not changed and token_issued_since_rollover(username, "zerodha"):
         adopter.state = "adopted"
         return "unchanged"
-    upsert_auth(username, auth_value, "zerodha")
+
+    # Commit it the way a login commits: holding the broker slot alone, so no
+    # sign-in is mid-way through checking the stored session while it changes.
+    from utils.broker_keys import BrokerKeysRefused, hold_login_slot, release_login_slot
+
+    try:
+        holder = hold_login_slot("zerodha", exclusive=True)
+    except BrokerKeysRefused:
+        # A login or a resume holds the slot this instant; it wins. The next
+        # cycle (within the re-read interval) commits instead.
+        logger.info(
+            "A broker login is in progress; the adopted session is stored on the next cycle"
+        )
+        return "deferred"
+    try:
+        from database.auth_db import upsert_auth
+
+        teardown = []
+        if changed:
+            # The feed teardown is deferred past the slot: network and process
+            # work, run once the session is released, as a login does.
+            upsert_auth(username, auth_value, "zerodha", defer=teardown)
+        # Stored, or already stored but not dated today: date it now.
+        _date_the_token(username)
+    finally:
+        release_login_slot(holder)
+    for after in teardown:
+        after()
+
     expires, derivation = adopter.expiry_of(session)
+    if changed:
+        logger.info(
+            "Adopted TradingEngine's Zerodha login. The session is expected to stay "
+            "valid until %s (%s).",
+            _format_ist(expires),
+            derivation,
+        )
+        return "stored"
     logger.info(
-        "Adopted TradingEngine's Zerodha login. The session is expected to stay "
-        "valid until %s (%s).",
+        "The adopted Zerodha login is accepted by the broker but was not recorded "
+        "as today's session; recorded it now. It is expected to stay valid until %s.",
         _format_ist(expires),
-        derivation,
     )
-    return "stored"
+    return "unchanged"
+
+
+def _date_the_token(username: str) -> None:
+    """Record that the broker issued the stored Zerodha token this trading day.
+
+    OpenAlgo dates a token by its latest successful ``oauth`` login record
+    (``utils.broker_keys.token_issued_since_rollover``): not by when it was
+    stored, and without asking the broker. An adopted token is one the broker
+    has just accepted, so adoption leaves the same record a login does.
+
+    Without it every "is this token from today?" check answers no. A sign-in
+    then revoked the live token as expired and sent the trader to the broker
+    page, where adoption's own guard refused the re-login (2026-12-13).
+    """
+    from database.auth_db import log_login_attempt
+
+    log_login_attempt(
+        username=username,
+        device_info="session adopted from TradingEngine",
+        status="success",
+        login_type="oauth",
+        broker="zerodha",
+    )
 
 
 def _resolve_username(app) -> str | None:
