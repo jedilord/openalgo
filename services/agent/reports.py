@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from database import agent_db
-from services.agent import bots, events, inbox, live_turns, prompts, report_delivery
+from services.agent import bots, compaction, events, inbox, live_turns, prompts, report_delivery
 from services.agent import routine_schedule as schedules
 from utils.logging import get_logger
 
@@ -45,7 +45,7 @@ ASKS_LINE = "NEEDS INPUT"
 RESULTS_EVERY_MINUTES = 15
 RESULTS_TITLE = "{name} · Results"
 MAIN_TITLE = "{name}"
-NOTICE = "report"
+NOTICE = agent_db.REPORT_NOTICE
 SECTION_KEY = "routine_reports"
 SHOWN_IN_SECTION = 3
 SECTION_TEXT_CHARS = 3000
@@ -107,14 +107,6 @@ def reports_apart(routine: Mapping[str, Any]) -> bool:
     return gap is not None and gap < RESULTS_EVERY_MINUTES
 
 
-def _bot_name(bot_id: int | None, user_id: str) -> str:
-    try:
-        found = bots.by_id(bot_id, user_id)
-    except bots.BotUnreadable:
-        found = None
-    return found.name if found is not None else bots.BUILTIN.name
-
-
 def target(run: Mapping[str, Any]) -> int | None:
     """The chat a run reports into; None when it could not be read or made.
 
@@ -132,7 +124,7 @@ def target(run: Mapping[str, Any]) -> int | None:
         row = agent_db.get_conversation(chosen, user_id)
         if row is not None and row.kind != "run" and agent_db.answered_surface(row) == "chat":
             return chosen
-    title = MAIN_TITLE.format(name=_bot_name(bot_id, user_id))
+    title = MAIN_TITLE.format(name=bots.name_of(bot_id, user_id))
     return agent_db.special_chat(user_id, bot_id, "main", title)
 
 
@@ -274,10 +266,18 @@ def _write(chat: int, held: Mapping[str, Any]) -> bool:
 
 
 def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptSection | None:
-    """The newest reports written into this chat, as outside text the bot may read."""
+    """The newest reports written into this chat since its fresh start, as outside text the
+    bot may read."""
     if conversation_id is None or not user_id:
         return None
-    rows = agent_db.reports_in(conversation_id, SHOWN_IN_SECTION)
+    try:
+        fresh_start = compaction.fresh_start_id(conversation_id)
+    except Exception:
+        logger.exception(
+            "Left the reports out of chat %s: its fresh start is unknown", conversation_id
+        )
+        return None
+    rows = agent_db.reports_in(conversation_id, SHOWN_IN_SECTION, after_message=fresh_start)
     if not rows:
         return None
     blocks = []

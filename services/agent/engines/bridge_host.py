@@ -56,7 +56,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from services.agent import routine_trading, viz_sink, web_sources
+from services.agent import prompts, routine_trading, viz_sink, web_sources
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
 from services.agent.engines import approvals
 from services.agent.engines.approvals import RequestKind, Source
@@ -306,6 +306,7 @@ class BridgeSession:
         self._closed = False
         self._connections: set[_Conn] = set()
         self._frames: deque[_CallFrames] = deque()
+        self._declined: deque[tuple[str, str]] = deque(maxlen=MAX_CONNECTIONS)
         self._in_flight = 0
         self._waiting: deque[_Job] = deque()
         self._turn: tuple[str, str] | None = None
@@ -370,6 +371,22 @@ class BridgeSession:
                 return []
             self._frames.remove(found)
         return list(found.frames)
+
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        """Whether the finished call of ``tool`` with ``arguments`` ran nothing
+        because its request was declined, expired or ended unanswered. Found like
+        :meth:`take_frames`, and answered once. Never blocks."""
+        key = (tool, _arguments_key(arguments))
+        with _lock:
+            if key not in self._declined:
+                return False
+            self._declined.remove(key)
+        return True
+
+    def note_declined(self, call: BridgeCall) -> None:
+        """Remember that ``call``'s request ended without the trader's yes."""
+        with _lock:
+            self._declined.append((call.tool, _arguments_key(call.arguments)))
 
     def attach(self, run_id: str, engine_kind: str) -> None:
         """Name the turn this session serves, so its gated calls can ask the trader
@@ -673,6 +690,7 @@ def open_session(
     ask_trader: bool = False,
     defer_tools: bool = False,
     engine_defers: bool = False,
+    tool_prefix: str = "",
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -694,6 +712,9 @@ def open_session(
             name, for an engine whose own lookup loads them (``Confinement.lookup_tools``).
         engine_defers: The engine keeps every tool's schema from its model until
             the model looks it up (``Confinement.defers_mcp_tools``).
+        tool_prefix: What the engine's tool list puts before each tool's name,
+            ``{server}`` standing for the bridge's name (``MissingTools.prefix``).
+            A tool's result that names a tool names it the same way.
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -703,12 +724,19 @@ def open_session(
     key = name_key if name_key is not None else context.conversation_id
     if key is None:
         raise ValueError("a bridge session needs a conversation id or a name key")
+    name = bridge_name(key)
     sink = _SharedSink()
     pages = web_sources.log_of(context)
     if pages is None:
         pages = web_sources.WebPageLog()
     tool_context = replace(
-        context, extras={**context.extras, viz_sink.SINK_KEY: sink, web_sources.KEY: pages}
+        context,
+        extras={
+            **context.extras,
+            viz_sink.SINK_KEY: sink,
+            web_sources.KEY: pages,
+            prompts.TOOL_PREFIX_KEY: tool_prefix.format(server=name),
+        },
     )
     try:
         tools = engine_tools(tool_context, extra_tools, approvals=ask_trader)
@@ -718,7 +746,7 @@ def open_session(
     with _lock:
         host = _host if _host is not None else _start_locked()
         session = BridgeSession(
-            name=bridge_name(key),
+            name=name,
             tools=tools,
             hooks=hooks or BridgeHooks(),
             call_limit=call_limit,
@@ -1298,6 +1326,7 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
         if decision.allow:
             outcome = job.session.run_allowed(job.call, decision.request)
         else:
+            job.session.note_declined(job.call)
             outcome = ToolOutcome(approvals.denial_text(decision), is_error=True)
     except Exception:
         logger.exception("Engine bridge call %s failed after its decision", decision.request.tool)
