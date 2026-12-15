@@ -57,6 +57,7 @@ _state: dict = {
     "api_key": None,
     "scheduler": None,
     "initialized": False,
+    "order_updates_started": False,
 }
 _state_lock = threading.Lock()
 
@@ -235,15 +236,53 @@ def run_cycle() -> None:
         return
     with app.app_context(), session_cleanup():
         try:
-            _adopt_once()
+            outcome = _adopt_once()
         except Exception:  # noqa: BLE001 — a cycle failure must not kill the job
             logger.exception("Session adoption cycle failed")
+            return
+        if outcome in ("stored", "unchanged"):
+            _start_order_updates_once(_state["username"])
 
 
-def _adopt_once() -> None:
+def _start_order_updates_once(username: str | None) -> None:
+    """Start the order-update feed for an adopted session, once per process.
+
+    The boot scan (``order_update_service.start_order_update_adapters_on_boot``)
+    starts the feed only for a session that a device signed in to since the
+    rollover: for an ordinary login that is how the stored token is known to be
+    today's. Under adoption the broker session is live with nobody signed in to
+    OpenAlgo, so after a restart nothing started it and order updates stayed
+    off until the next token changed.
+
+    Adoption has just had the broker accept the token, which is the fact the
+    boot scan infers from a sign-in, so it starts the feed itself: once, and
+    only when none is running (a token change starts it through
+    ``upsert_auth`` already, and a restart would drop the socket).
+    """
+    if not username or _state["order_updates_started"]:
+        return
+    try:
+        from services.order_update_service import (
+            get_order_update_status,
+            start_order_update_adapter,
+        )
+
+        if username not in get_order_update_status():
+            if not start_order_update_adapter(username, "zerodha"):
+                return  # disabled, or it could not connect: retried next cycle
+            logger.info("Order updates are on for the adopted Zerodha session.")
+        _state["order_updates_started"] = True
+    except Exception:  # noqa: BLE001 — order updates are an enhancement, not a dependency
+        logger.exception("Could not start order updates for the adopted Zerodha session")
+
+
+def _adopt_once() -> str | None:
+    """One adoption cycle. Returns what the store step decided: ``stored``,
+    ``unchanged``, ``deferred``, ``rejected``, or None when no token was
+    adopted."""
     adopter: SessionAdopter | None = _state["adopter"]
     if adopter is None:
-        return
+        return None
     username = _state["username"]
     api_key = _state["api_key"]
     try:
@@ -251,24 +290,25 @@ def _adopt_once() -> None:
     except NoLiveSession as exc:
         # The normal "TradingEngine has not logged in / has not renewed" state.
         logger.info("%s", exc.message)
-        return
+        return None
     except AdoptionError as exc:
         logger.warning("%s", exc.message)
-        return
+        return None
 
     outcome = _verify_and_store(username, api_key, adopter, session)
-    if outcome == "rejected":
-        # The broker refused the token; give TradingEngine one chance to have
-        # renewed it, and serve or refuse accordingly.
-        try:
-            session = adopter.adopt(force_read=True, reject=session.token)
-        except NoLiveSession as exc:
-            logger.info("%s", exc.message)
-            return
-        except AdoptionError as exc:
-            logger.warning("%s", exc.message)
-            return
-        _verify_and_store(username, api_key, adopter, session)
+    if outcome != "rejected":
+        return outcome
+    # The broker refused the token; give TradingEngine one chance to have
+    # renewed it, and serve or refuse accordingly.
+    try:
+        session = adopter.adopt(force_read=True, reject=session.token)
+    except NoLiveSession as exc:
+        logger.info("%s", exc.message)
+        return None
+    except AdoptionError as exc:
+        logger.warning("%s", exc.message)
+        return None
+    return _verify_and_store(username, api_key, adopter, session)
 
 
 def _verify_and_store(username, api_key, adopter: SessionAdopter, session) -> str:

@@ -380,3 +380,92 @@ def test_the_slot_is_released_even_when_the_dating_write_fails(monkeypatch, even
     # Free again: the next sign-in is not refused by a holder left behind.
     theirs = events.hold_slot("zerodha", exclusive=True)
     events.release_slot(theirs)
+
+
+# ── order updates: adoption is the login, so it starts what a login starts ──
+#
+# The boot scan starts the order-update feed only for a session a device
+# signed in to since the rollover. Under adoption the broker session is live
+# with nobody signed in to OpenAlgo, so after a restart the feed stayed off
+# until the next token changed (2026-12-13, 08:48 boot).
+
+
+@pytest.fixture
+def process(monkeypatch):
+    """A fresh adoption process state, restored afterwards, and a stand-in for
+    the order-update registry."""
+    import services.order_update_service as order_update_service
+
+    saved = dict(adoption._state)
+    adoption._state.update(app=None, username=USER, order_updates_started=False)
+    feed = SimpleNamespace(running={}, started=[])
+
+    def start(user, broker):
+        feed.started.append((user, broker))
+        feed.running[user] = {"broker": broker, "connected": True}
+        return True
+
+    monkeypatch.setattr(order_update_service, "get_order_update_status", lambda: dict(feed.running))
+    monkeypatch.setattr(order_update_service, "start_order_update_adapter", start)
+    yield feed
+    adoption._state.clear()
+    adoption._state.update(saved)
+
+
+def test_a_live_adopted_session_starts_order_updates_once_per_process(process):
+    adoption._start_order_updates_once(USER)
+    adoption._start_order_updates_once(USER)
+    adoption._start_order_updates_once(USER)
+
+    assert process.started == [(USER, "zerodha")]
+    assert adoption._state["order_updates_started"] is True
+
+
+def test_a_feed_the_boot_scan_already_started_is_not_restarted(process):
+    process.running[USER] = {"broker": "zerodha", "connected": True}
+
+    adoption._start_order_updates_once(USER)
+
+    assert process.started == []
+    assert adoption._state["order_updates_started"] is True
+
+
+def test_a_feed_that_could_not_start_is_retried_on_a_later_cycle(process, monkeypatch):
+    import services.order_update_service as order_update_service
+
+    attempts = []
+    monkeypatch.setattr(
+        order_update_service,
+        "start_order_update_adapter",
+        lambda user, broker: attempts.append(user) or len(attempts) > 1,
+    )
+
+    adoption._start_order_updates_once(USER)
+    assert adoption._state["order_updates_started"] is False
+    adoption._start_order_updates_once(USER)
+
+    assert attempts == [USER, USER]
+    assert adoption._state["order_updates_started"] is True
+
+
+def test_the_feed_starts_only_once_the_broker_has_accepted_the_token(process, monkeypatch):
+    _use(monkeypatch, _Broker("tok-live"))
+    outcomes = iter(["rejected", None, "deferred", "unchanged", "stored", "unchanged"])
+    monkeypatch.setattr(adoption, "_adopt_once", lambda: next(outcomes))
+    app = Flask(__name__)
+    adoption._state["app"] = app
+
+    # Refused, no live session, then a sign-in holding the slot: nothing is
+    # known live, so nothing starts.
+    for _ in range(3):
+        adoption.run_cycle()
+    assert process.started == []
+
+    # The first cycle the broker accepts the token starts it.
+    adoption.run_cycle()
+    assert process.started == [(USER, "zerodha")]
+
+    # A later change and later quiet cycles leave the socket alone.
+    adoption.run_cycle()
+    adoption.run_cycle()
+    assert process.started == [(USER, "zerodha")]
