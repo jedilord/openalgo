@@ -117,6 +117,28 @@ Guarded by `test/test_session_adoption_dating.py` on the real auth tables,
 including the control that reproduces the morning: the same sign-in, with the
 record removed, revokes the session.
 
+## Order updates after a restart
+
+The order-update feed (broker post-backs relayed to the dashboard) is started at
+boot by `order_update_service.start_order_update_adapters_on_boot`, but only
+for a session that a device signed in to since the rollover
+(`utils/session.has_login_this_trading_session`): for an ordinary login that
+sign-in is how the stored token is known to be today's. It is a third
+predicate, separate from the two above.
+
+Under adoption the broker session is live with nobody signed in to OpenAlgo, so
+after a restart that scan started nothing, and order updates stayed off until
+the next token changed (boot of 2026-12-13, 08:48). Adoption now starts the
+feed itself, once per process, on the first cycle in which the broker accepts
+the token (`_start_order_updates_once`): never restarting one the boot scan or
+a sign-in already started, and retrying on a later cycle if the socket could
+not open. A token change still starts it through `upsert_auth`.
+
+The lesson generalises: adoption is the login, so anything a login triggers
+the adopted session must trigger too. Three such things have been found so far
+- dating the token, holding the broker slot, and the order-update feed - each
+by a different predicate in a different module.
+
 ## The shape of a token's day (observed 13-Dec-2026)
 
 TradingEngine renews Zerodha twice each morning, at about 04:00 and 06:00 IST
